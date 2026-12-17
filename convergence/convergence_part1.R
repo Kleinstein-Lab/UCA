@@ -1,9 +1,11 @@
+library(airrblast)
 library(dowser)
 library(dplyr)
 library(ggplot2)
 library(scoper)
 library(shazam)
 library(tidyverse)
+
 igblast_dir <- '.../.../igblast/ncbi-igblast-1.22.0'
 imgt_dir <- '.../.../imgt'
 int_dir <- '.../.../intermediates'
@@ -12,8 +14,6 @@ model_folder = file.path(model_folder_base, "human_B_heavy")
 model_folder_igk = file.path(model_folder_base, "human_B_kappa")
 model_folder_igl = file.path(model_folder_base, "human_B_lambda")
 nproc <- 25
-
-source(file.path('.../.../intermediates', 'igblast_funcs.R'))
 
 add_missing_cols <- function(df, cols) {
   missing <- setdiff(cols, names(df))
@@ -24,7 +24,6 @@ add_missing_cols <- function(df, cols) {
 }
 
 rerunClustering <- function(heavy, light, subject_id, int_dir, imgt_dir, nproc = 1){
-  # --- subset the data  ------------------------------------------------------
   print(paste('Data for', subject_id, "subsetting"))
   heavy_tmp <- filter(heavy, donor == subject_id)
   light_tmp <- filter(light, donor == subject_id)
@@ -34,8 +33,7 @@ rerunClustering <- function(heavy, light, subject_id, int_dir, imgt_dir, nproc =
   light_tmp <- add_missing_cols(light_tmp, all_cols)  
   
   data <- dplyr::bind_rows(heavy_tmp[, all_cols], light_tmp[, all_cols])
-  
-  # --- redo the igblasting ----------------------------------------------------
+
   print(paste0('Doing IgBLAST for', subject_id))
   data$sequence_alignment <- gsub("\\.", "", data$sequence_alignment)
   data$sequence_alignment <- gsub("-", "", data$sequence_alignment)
@@ -52,35 +50,24 @@ rerunClustering <- function(heavy, light, subject_id, int_dir, imgt_dir, nproc =
   data <- filter(data, !is.na(junction))
   data <- airr::write_rearrangement(data, file.path(int_dir, paste0(subject_id, "_igblast.tsv")))
   
-  # --- remove the really short sequences --------------------------------------
   print(paste0('Performing additional QC for ', subject_id))
-  # under 285 informative sites 
   data <- data %>%
     mutate(informative_sites = stringr::str_count(sequence_alignment, "[ACGT]")) %>%
     filter(locus != "IGH" | informative_sites >= 285)
   
-  # use slideWindowsDb and remove any potential pcr-chimeras
   rm_seq <- slideWindowDb(data, sequenceColumn = "sequence_alignment", 
                           germlineColumn = "germline_alignment", mutThresh = 6, 
                           windowSize = 10, nproc = nproc)
   data <- data[!rm_seq,]
   data <- airr::write_rearrangement(data, file.path(int_dir, paste0(subject_id, "_igblast.tsv")))
   
-  # -- add back in the info from the publication -------------------------------
-  # Get extra cols from either tmp df (they have the same cols, so just use one)
   extra_cols <- setdiff(colnames(heavy_tmp), c(colnames(data), "clone_id"))
   
-  # Combine heavy and light tmp, keeping only sequence_id + extra cols
   tmp_combined <- rbind(heavy_tmp[, c("sequence_id", extra_cols)],
                         light_tmp[, c("sequence_id", extra_cols)])
-  
-  # Single merge
   data <- merge(data, tmp_combined, by = "sequence_id", all.x = TRUE)
   
-  # --- redo the clonal identification -----------------------------------------
   print(paste0('Doing clonal identification for', subject_id))
-  
-  # determine the threshold
   data <- distToNearest(data, model = "ham", normalize = "len", 
                         cellIdColumn = "cell_id", nproc = nproc)
   threshold <- findThreshold(data$dist_nearest, method = "density")
@@ -90,12 +77,9 @@ rerunClustering <- function(heavy, light, subject_id, int_dir, imgt_dir, nproc =
   }
   data <- hierarchicalClones(data, threshold=thr, nproc = nproc, cell_id = "cell_id")
   data$clone_id <- paste0(subject_id, "_", data$clone_id)
-  
-  # add subject_id
   data$subject_id <- subject_id
   data <- airr::write_rearrangement(data, file.path(int_dir, paste0(subject_id, "_igblast.tsv")))
   
-  # --- return data ------------------------------------------------------------
   return(data)
 }
 
@@ -142,8 +126,6 @@ df <- df %>%
   filter(n_distinct(subject_id) >= 2) %>%
   ungroup()
 
-# --- Filter down to the sequence alignments such that they don't have stop codons
-# --- These won't pass tree building so remove for QC and fair comparison
 print('Removing sequences with stop codons')
 aa_seqs <- unlist(parallel::mclapply(df$sequence_alignment, function(x){
   alakazam::translateDNA(x)
@@ -152,7 +134,6 @@ has_stop <- grepl("\\*", aa_seqs)
 stop_seqs <- df$sequence_id[has_stop]
 df <- df[!has_stop, ]
 
-# --- Get the groups --- #
 # 1. count IGH per clone
 clone_counts <- df %>%
   filter(locus == "IGH") %>%

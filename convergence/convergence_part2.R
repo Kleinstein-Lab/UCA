@@ -17,7 +17,6 @@ references <- readIMGT(file.path(imgt_dir, "human", "vdj"))
 args = commandArgs(trailingOnly=TRUE)
 group_num = as.numeric(args[1])
 
-print(group_num)
 # ------------------------------------------------------------------------------
 # --- 1. Subset the data -------------------------------------------------------
 # ------------------------------------------------------------------------------
@@ -35,9 +34,7 @@ df <- createGermlines(data = df, references = references, trim_lengths = TRUE,
                       nproc = nproc, clone = "clone_subgroup_id")
 saveRDS(df, file.path(int_dir, paste0(group_num, "_data_kim.rds")))
 
-# --- Make sure the traits have non NA values
 df$isotype[is.na(df$isotype)] <- "unknown"
-# --- Make sure the lengths are actually numbers
 df$v_germline_length <- as.numeric(df$v_germline_length)
 df$d_germline_length <- as.numeric(df$d_germline_length)
 df$j_germline_length <- as.numeric(df$j_germline_length)
